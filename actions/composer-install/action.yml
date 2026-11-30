@@ -43,7 +43,7 @@ runs:
     using: "composite"
     steps:
         -   if: ${{ inputs.gh-client-id != '' && inputs.gh-client-secret != '' }}
-            uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+            uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
             id: generate_token
             with:
                 client-id: ${{ inputs.gh-client-id }}
@@ -51,7 +51,7 @@ runs:
                 owner: ${{ github.repository_owner }}
 
         -   name: Setup PHP Action
-            uses: shivammathur/setup-php@f3e473d116dcccaddc5834248c87452386958240 # 2.37.2
+            uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
             id: setup_php
             with:
                 php-version: ${{ inputs.php-version != '' && inputs.php-version || matrix.php }}
