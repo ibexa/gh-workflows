@@ -6,7 +6,7 @@ on:
 jobs:
   labeler:
     if: github.event.action == 'labeled'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     steps:
 
     - name: Set channel ID based on label
@@ -29,7 +29,7 @@ jobs:
 
   unlabeler:
     if: github.event.action == 'unlabeled'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     steps:
 
     - name: Placeholder

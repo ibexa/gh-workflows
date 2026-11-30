@@ -8,7 +8,7 @@ on:
 
 jobs:
     nightly:
-        runs-on: ubuntu-latest
+        runs-on: ubuntu-26.04
         strategy:
             fail-fast: false
             # Keep the number of concurrently dispatched pipelines reasonable

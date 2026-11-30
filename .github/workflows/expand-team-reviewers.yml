@@ -23,7 +23,7 @@ on:
 
 jobs:
   expand-team-reviewers:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
 
     steps:
       - name: Generate GitHub App Token
