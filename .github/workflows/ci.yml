@@ -11,7 +11,7 @@ jobs:
         name: Bats tests
         runs-on: "blacksmith-4vcpu-ubuntu-2604"
         steps:
-            - uses: useblacksmith/checkout@v1 # v7.0.0
+            - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1
 
             - name: Install bats
               run: sudo apt-get update && sudo apt-get install -y bats
@@ -23,7 +23,7 @@ jobs:
         name: Shellcheck
         runs-on: "blacksmith-4vcpu-ubuntu-2604"
         steps:
-            - uses: useblacksmith/checkout@v1 # v7.0.0
+            - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1
 
             - name: Install shellcheck
               run: sudo apt-get update && sudo apt-get install -y shellcheck
@@ -35,7 +35,7 @@ jobs:
         name: Actionlint
         runs-on: "blacksmith-4vcpu-ubuntu-2604"
         steps:
-            - uses: useblacksmith/checkout@v1 # v7.0.0
+            - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1
 
             - name: Install actionlint
               env:
