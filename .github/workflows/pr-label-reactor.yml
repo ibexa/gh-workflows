@@ -6,7 +6,7 @@ on:
 jobs:
   labeler:
     if: github.event.action == 'labeled'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     steps:
 
     - name: Set channel ID based on label
@@ -19,7 +19,7 @@ jobs:
 
     - name: slack-send
       if: ${{ env.channel-id }}
-      uses: slackapi/slack-github-action@45a88b9581bfab2566dc881e2cd66d334e621e2c # v3.0.3
+      uses: slackapi/slack-github-action@0bc3581177d9a0f8d555e07689384b376528e8fa # v4.1.0
       with:
         method: chat.postMessage
         token: ${{ secrets.SLACK_BOT_TOKEN }}
@@ -29,7 +29,7 @@ jobs:
 
   unlabeler:
     if: github.event.action == 'unlabeled'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     steps:
 
     - name: Placeholder

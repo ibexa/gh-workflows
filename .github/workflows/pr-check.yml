@@ -5,7 +5,7 @@ on:
 jobs:
   test-base-branch:
     name: Pull Request base branch verification
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     steps:
       - name: Get PR's composer.json
         id: pr
