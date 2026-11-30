@@ -210,6 +210,11 @@ jobs:
                   php-version: ${{ startsWith(steps.project-version.outputs.version, '6.0') && '8.5' || '8.3' }}
                   coverage: none
                   tools: composer:v2
+              env:
+                  # Blacksmith runners count as self-hosted, so setup-php would install
+                  # PHP through apt; this opts in to the GitHub-hosted builds cache.
+                  # No effect on GitHub-hosted runners.
+                  use_builds_cache: true
 
             - name: Check Composer version
               run: composer --version
