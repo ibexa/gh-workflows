@@ -58,6 +58,11 @@ runs:
                 coverage: ${{ inputs.coverage }}
                 extensions: ${{ inputs.php-extensions }}
                 tools: cs2pr
+            env:
+                # Blacksmith runners count as self-hosted, so setup-php would install
+                # PHP through apt; this opts in to the GitHub-hosted builds cache.
+                # No effect on GitHub-hosted runners.
+                use_builds_cache: true
 
         -   if: ${{ inputs.satis-network-key != '' && inputs.satis-network-token != '' }}
             name: Add composer keys for private packagist

@@ -52,6 +52,11 @@ runs:
                 php-version: ${{ inputs.php-version }}
                 coverage: none
                 extensions: pdo_sqlite, gd
+            env:
+                # Blacksmith runners count as self-hosted, so setup-php would install
+                # PHP through apt; this opts in to the GitHub-hosted builds cache.
+                # No effect on GitHub-hosted runners.
+                use_builds_cache: true
 
         -   name: Generate token
             id: generate_token
