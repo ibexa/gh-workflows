@@ -73,6 +73,16 @@ on:
                 required: false
                 type: string
                 description: "Shell command run in the package checkout before the project is set up, for packages whose branches need a build step (e.g. vendoring npm packages that are only committed on their -next branch). Runs on the runner with its preinstalled Node and Yarn; GH_PACKAGES_TOKEN holds the EZROBOT_PAT secret for the GitHub npm registry"
+            setup-jobs-runner:
+                default: "ubuntu-26.04"
+                required: false
+                type: string
+                description: "Runner label for the job that builds the test matrix, e.g. blacksmith-2vcpu-ubuntu-2604"
+            browser-tests-runner:
+                default: "ubuntu-26.04"
+                required: false
+                type: string
+                description: "Runner label for the browser test jobs, e.g. blacksmith-4vcpu-ubuntu-2604"
         secrets:
             SLACK_WEBHOOK_URL:
                 required: false
@@ -116,7 +126,7 @@ env:
 
 jobs:
     setup-jobs:
-        runs-on: blacksmith-2vcpu-ubuntu-2604
+        runs-on: ${{ inputs.setup-jobs-runner }}
         timeout-minutes: 1
         outputs:
           matrix: ${{ steps.generate-matrix.outputs.matrix }}
@@ -164,7 +174,7 @@ jobs:
 
     browser-tests:
         needs: setup-jobs
-        runs-on: blacksmith-4vcpu-ubuntu-2604
+        runs-on: ${{ inputs.browser-tests-runner }}
         timeout-minutes: ${{ inputs.timeout }}
         strategy:
           fail-fast: false
@@ -174,7 +184,11 @@ jobs:
               name: "[Varnish] Set the URL the tests should access"
               run: echo "WEB_HOST=http://varnish" >> $GITHUB_ENV
 
-            - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
+            - if: startsWith(inputs.browser-tests-runner, 'blacksmith-')
+              uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
+
+            - if: ${{ !startsWith(inputs.browser-tests-runner, 'blacksmith-') }}
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
             - if: inputs.package-setup-command != ''
               name: Run the package setup command
