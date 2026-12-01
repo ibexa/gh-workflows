@@ -53,6 +53,11 @@ on:
                 required: false
                 type: number
                 description: "Number of jobs that will run the tests in parallel"
+            behat-process-count:
+                default: 1
+                required: false
+                type: number
+                description: "Number of parallel Behat processes in each browser test job. Processes share the job's database and Selenium node, so values above SE_NODE_MAX_SESSIONS (2 in ibexa/docker) wait for a free browser session"
             send-success-notification:
                 default: true
                 required: false
@@ -387,7 +392,7 @@ jobs:
             - name: Run tests
               run: |
                   cd ${HOME}/build/project
-                  docker compose --env-file=.env exec -T --user www-data app sh -c "vendor/bin/ibexabehat --group-count=${{ needs.setup-jobs.outputs.job-count }} --group-offset=${{ matrix.offset }} ${{ inputs.test-suite }} --process=1"
+                  docker compose --env-file=.env exec -T --user www-data app sh -c "vendor/bin/ibexabehat --group-count=${{ needs.setup-jobs.outputs.job-count }} --group-offset=${{ matrix.offset }} ${{ inputs.test-suite }} --process=${{ inputs.behat-process-count }}"
 
             - if: always() && github.event_name != 'pull_request'
               name: Create Slack message variables
