@@ -16,7 +16,7 @@ on:
     workflow_call:
         inputs:
             send-success-notification:
-                description: "Notify on success: 'false' (default), 'true', or 'auto' (manual dispatch by an actor whose name does not contain [bot])"
+                description: "Notify on success: 'false' (default), 'true', or 'auto' (manual dispatch by an actor whose login does not end with [bot])"
                 type: string
                 default: "false"
         secrets:
