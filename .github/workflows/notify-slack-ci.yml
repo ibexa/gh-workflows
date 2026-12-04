@@ -16,9 +16,9 @@ on:
     workflow_call:
         inputs:
             send-success-notification:
-                description: "Notify on success: 'true', 'false', or 'auto' (only when a human dispatched the run)"
+                description: "Notify on success: 'false' (default), 'true', or 'auto' (manual dispatch by an actor whose name does not contain [bot])"
                 type: string
-                default: "auto"
+                default: "false"
         secrets:
             SLACK_PHP_BACKEND_CI_WEBHOOK_URL:
                 description: "Incoming webhook of the target Slack channel (org-level secret, satisfied by 'secrets: inherit')"
@@ -45,14 +45,13 @@ jobs:
                       # The channel monitors stable branches only. A feature
                       # branch run concerns its author, whatever the result.
                       notify=false
-                  elif [ "$CONCLUSION" != "success" ]; then
-                      # Failures (and cancellations) are always reported
+                  elif [[ "$CONCLUSION" =~ ^(failure|timed_out|startup_failure)$ ]]; then
                       notify=true
+                  elif [ "$CONCLUSION" != "success" ]; then
+                      notify=false
                   elif [ "$SEND_SUCCESS" = "auto" ]; then
-                      # Successes are reported only to whoever asked for the run
-                      # in person. Scheduled runs have nobody waiting for them,
-                      # and a bot dispatcher is not reading the channel either,
-                      # so in both cases green builds stay silent.
+                      # Opt-in heuristic: workflow_run cannot read the original
+                      # dispatch inputs, so this is a caller-level policy only.
                       if [ "$EVENT" = "workflow_dispatch" ] && [[ "$ACTOR" != *'[bot]' ]]; then
                           notify=true
                       else
