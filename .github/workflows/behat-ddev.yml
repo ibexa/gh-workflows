@@ -1,0 +1,636 @@
+name: Behat tests in DDEV
+
+# Builds an Ibexa project in DDEV with the services of one setup and runs Behat in it, in one job per group of the tests.
+# The tested package is the repository of the calling workflow. The defaults describe the Cohesivo (6.0) project.
+
+on:
+    workflow_call:
+        inputs:
+            skeleton-repository:
+                description: 'The project template. Cloned, because it is not published yet'
+                type: string
+                default: 'ibexa/cohesivo-skeleton'
+            skeleton-ref:
+                description: 'Branch of the project template'
+                type: string
+                default: '6.0'
+            docker-ref:
+                description: 'Branch of ibexa/docker the Varnish and Solr Docker files are taken from'
+                type: string
+                default: '6.0'
+            ddev-version:
+                description: 'DDEV version'
+                type: string
+                default: '1.25.4'
+            project-name:
+                description: 'DDEV project name'
+                type: string
+                default: 'cohesivo'
+            php-version:
+                description: 'PHP version of the DDEV web container'
+                type: string
+                default: '8.5'
+            nodejs-version:
+                description: 'Node.js version of the DDEV web container'
+                type: string
+                default: '24'
+            install-recipes:
+                description: 'Space-separated packages whose Symfony Flex recipes are installed again after the dependencies'
+                type: string
+                default: 'ibexa/cohesivo'
+            base-packages:
+                description: 'Space-separated Composer requirements added to every project. The ones ibexa/ci-scripts adds to the projects of the browser tests (ibexa/mcp is required by Cohesivo)'
+                type: string
+                default: 'ibexa/behat:~6.0.x-dev ibexa/integrated-help:~6.0.x-dev ibexa/connector-anthropic:~6.0.x-dev ibexa/connector-gemini:~6.0.x-dev ibexa/connector-raptor:~6.0.x-dev'
+            behat-config:
+                description: 'Behat configuration file, from the project or from ibexa/behat. The commerce one imports suites of packages (payment, shipping, storefront) that the Cohesivo project does not install'
+                type: string
+                default: 'behat_ibexa_experience.php'
+            selenium-image:
+                description: 'Image of the Selenium service. Same value as the ibexa/docker recipe'
+                type: string
+                default: 'selenium/standalone-chrome:124.0-20250202'
+            description:
+                description: 'Name of the setup, shown in the notification'
+                type: string
+                required: true
+            database:
+                description: 'DDEV database, e.g. postgres:18, mysql:8.0, mariadb:10.11'
+                type: string
+                required: true
+            database-url:
+                description: 'DATABASE_URL of the project, matching the database'
+                type: string
+                required: true
+            search:
+                description: 'Search engine: empty (the legacy one), elasticsearch or solr'
+                type: string
+                default: ''
+            elasticsearch-image:
+                description: 'Image of the Elasticsearch service'
+                type: string
+                default: 'docker.elastic.co/elasticsearch/elasticsearch:9.5.4'
+            cache-image:
+                description: 'Image of the Redis compatible cache service, empty for the filesystem cache'
+                type: string
+                default: ''
+            cache-host:
+                description: 'Service name of the cache: redis or valkey'
+                type: string
+                default: ''
+            varnish:
+                description: 'Put Varnish in front of the site'
+                type: boolean
+                default: false
+            multirepository:
+                description: 'Set up the multirepository'
+                type: boolean
+                default: false
+            multihost:
+                description: 'Make the host names of the multihost setup resolve to the site'
+                type: boolean
+                default: false
+            extra-packages:
+                description: 'Space-separated Composer requirements added to the project, besides base-packages'
+                type: string
+                default: ''
+            setup-phase-1:
+                description: 'Behat arguments of the first phase of the tests setup'
+                type: string
+                required: true
+            setup-phase-2:
+                description: 'Behat arguments of the second phase of the tests setup'
+                type: string
+                required: true
+            test-suite:
+                description: 'Behat arguments of the tests to run'
+                type: string
+                required: true
+            job-count:
+                description: 'Number of groups the tests are split in, numbered from 0. Pull requests run at most 3 of them, as in browser-tests.yml'
+                type: number
+                default: 1
+        secrets:
+            SATIS_NETWORK_KEY:
+                required: true
+            SATIS_NETWORK_TOKEN:
+                required: true
+            AUTOMATION_CLIENT_ID:
+                required: true
+            AUTOMATION_CLIENT_SECRET:
+                required: true
+            SLACK_WEBHOOK_URL:
+                required: false
+
+env:
+    # The DDEV web container reaches Selenium and Selenium reaches the site by service name
+    SELENIUM_HOST: http://selenium:4444/wd/hub
+
+jobs:
+    setup-jobs:
+        runs-on: blacksmith-2vcpu-ubuntu-2604
+        timeout-minutes: 1
+        outputs:
+            job-count: ${{ steps.groups.outputs.job-count }}
+            offsets: ${{ steps.groups.outputs.offsets }}
+        steps:
+            -   name: Generate the groups
+                id: groups
+                env:
+                    JOB_COUNT: ${{ inputs.job-count }}
+                run: |
+                    job_count=$JOB_COUNT
+                    if [[ "$GITHUB_EVENT_NAME" == pull_request && "$job_count" -gt 3 ]]; then
+                        job_count=3
+                    fi
+                    echo "job-count=$job_count" >> "$GITHUB_OUTPUT"
+                    echo "offsets=$(seq 0 $((job_count - 1)) | jq -sc .)" >> "$GITHUB_OUTPUT"
+                    cat "$GITHUB_OUTPUT"
+
+    behat-browser-tests:
+        needs: setup-jobs
+        runs-on: blacksmith-4vcpu-ubuntu-2604
+        timeout-minutes: 120
+        strategy:
+            fail-fast: false
+            matrix:
+                offset: ${{ fromJSON(needs.setup-jobs.outputs.offsets) }}
+        env:
+            # Selenium opens the site through Varnish, when the setup has it
+            WEB_HOST: ${{ inputs.varnish && 'http://varnish' || 'http://web' }}
+            BEHAT_SETUP_PHASE_1: ${{ inputs.setup-phase-1 }}
+            BEHAT_SETUP_PHASE_2: ${{ inputs.setup-phase-2 }}
+
+        steps:
+            -   name: Generate token
+                id: generate_token
+                uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+                with:
+                    client-id: ${{ secrets.AUTOMATION_CLIENT_ID }}
+                    private-key: ${{ secrets.AUTOMATION_CLIENT_SECRET }}
+                    owner: ibexa
+
+            -   name: Check out the project skeleton
+                uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
+                with:
+                    repository: ${{ inputs.skeleton-repository }}
+                    ref: ${{ inputs.skeleton-ref }}
+                    token: ${{ steps.generate_token.outputs.token }}
+                    path: project
+                    # The DDEV containers do not see the git mirror of Blacksmith that the checkout would otherwise borrow the objects from, and git fails in them
+                    dissociate: true
+
+            -   name: Check out the tested package
+                uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
+                with:
+                    path: project/.package
+                    # The DDEV containers do not see the git mirror of Blacksmith that the checkout would otherwise borrow the objects from, and git fails in them
+                    dissociate: true
+
+            -   name: Check out the Docker files of Varnish and Solr
+                if: inputs.varnish || inputs.search == 'solr'
+                uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
+                with:
+                    repository: ibexa/docker
+                    ref: ${{ inputs.docker-ref }}
+                    token: ${{ steps.generate_token.outputs.token }}
+                    path: docker-files
+
+            -   name: Add composer keys for private packagist
+                working-directory: project
+                run: composer config http-basic.updates.ibexa.co $SATIS_NETWORK_KEY $SATIS_NETWORK_TOKEN
+                env:
+                    SATIS_NETWORK_KEY: ${{ secrets.SATIS_NETWORK_KEY }}
+                    SATIS_NETWORK_TOKEN: ${{ secrets.SATIS_NETWORK_TOKEN }}
+
+            -   name: Add composer key for GitHub App
+                working-directory: project
+                run: composer config github-oauth.github.com $GITHUB_TOKEN
+                env:
+                    GITHUB_TOKEN: ${{ steps.generate_token.outputs.token }}
+
+            -   name: Make the project use the tested package
+                working-directory: project
+                run: |
+                    name=$(jq -r '.name' .package/composer.json)
+                    version=$(jq -r '.extra["branch-alias"] | to_entries[0].value' .package/composer.json)
+                    echo "Tested package: $name ($version)"
+
+                    jq --indent 4 --arg name "$name" --arg version "$version" '
+                        .repositories = [{
+                            "type": "path",
+                            "url": "./.package",
+                            "options": {"symlink": false, "versions": {($name): $version}}
+                        }] + (.repositories // [])
+                    ' composer.json > composer.json.new
+                    mv composer.json.new composer.json
+
+            -   name: Add related pull requests
+                if: hashFiles('project/.package/dependencies.json') != ''
+                working-directory: project
+                run: |
+                    dependencies=.package/dependencies.json
+                    cat "$dependencies"
+
+                    endpoint=$(jq -r '.recipesEndpoint // ""' "$dependencies")
+                    if [[ -n "$endpoint" ]]; then
+                        echo "Switching the Symfony Flex endpoint to $endpoint"
+                        jq --indent 4 --arg endpoint "$endpoint" '.extra.symfony.endpoint = $endpoint' composer.json > composer.json.new
+                        mv composer.json.new composer.json
+                    fi
+
+                    jq --indent 4 --slurpfile deps "$dependencies" '
+                        .repositories = (
+                            [$deps[0].packages[] | select(.shouldBeAddedAsVCS == true) | {"type": "vcs", "url": .repositoryUrl}]
+                            + (.repositories // [])
+                        )
+                        | .require += ([$deps[0].packages[] | {(.package): .requirement}] | add // {})
+                    ' composer.json > composer.json.new
+                    mv composer.json.new composer.json
+
+            -   name: Add extra packages
+                if: inputs.base-packages != '' || inputs.extra-packages != ''
+                working-directory: project
+                run: |
+                    jq --indent 4 --arg packages "$EXTRA_PACKAGES" '
+                        .require += ($packages | split(" ") | map(select(. != "") | split(":") | {(.[0]): .[1]}) | add)
+                    ' composer.json > composer.json.new
+                    mv composer.json.new composer.json
+                env:
+                    EXTRA_PACKAGES: ${{ inputs.base-packages }} ${{ inputs.extra-packages }}
+
+            -   name: Set up DDEV
+                uses: ddev/github-action-setup-ddev@fdf2f5c97943bae638f31df6df86f1defa6210c0 # v1.12.1
+                with:
+                    ddevDir: project
+                    version: ${{ inputs.ddev-version }}
+                    autostart: false
+
+            -   name: Configure and start the DDEV project
+                working-directory: project
+                run: |
+                    ddev config \
+                        --project-name="$PROJECT_NAME" \
+                        --project-type=symfony \
+                        --docroot=public \
+                        --php-version="$PHP_VERSION" \
+                        --nodejs-version="$NODEJS_VERSION" \
+                        --database="$DATABASE" \
+                        --web-environment-add="DATABASE_URL=$DATABASE_URL"
+                    ddev start
+                env:
+                    PROJECT_NAME: ${{ inputs.project-name }}
+                    PHP_VERSION: ${{ inputs.php-version }}
+                    NODEJS_VERSION: ${{ inputs.nodejs-version }}
+                    DATABASE: ${{ inputs.database }}
+                    DATABASE_URL: ${{ inputs.database-url }}
+
+            -   name: Install dependencies
+                working-directory: project
+                run: |
+                    cat composer.json
+                    # The scripts (yarn, assets) run after the recipes, which can change the frontend files. Same order as ibexa/ci-scripts
+                    ddev composer update --with-all-dependencies --no-interaction --no-scripts --ansi
+
+            -   name: Install recipes
+                if: inputs.install-recipes != ''
+                working-directory: project
+                run: |
+                    # Flex asks before overwriting a file that has uncommitted changes and answers no without a terminal, so stage the project first
+                    git add -A -- . ':!.package' ':!auth.json'
+                    ddev composer recipes:install $RECIPES --force --reset --no-interaction --ansi
+                    git diff --cached --stat -- config | tail -n 20 || true
+                    grep -q ibexa_front config/packages/security.yaml
+                env:
+                    RECIPES: ${{ inputs.install-recipes }}
+
+            -   name: Run Composer scripts
+                working-directory: project
+                run: ddev composer run-script post-update-cmd --no-interaction --ansi
+
+            -   name: Install data
+                working-directory: project
+                run: |
+                    ddev exec php bin/console ibexa:install --no-interaction
+                    ddev exec php bin/console ibexa:reindex
+
+            -   name: Prepare the project for Behat
+                working-directory: project
+                env:
+                    BEHAT_CONFIG: ${{ inputs.behat-config }}
+                run: |
+                    # FriendsOfBehat SymfonyExtension needs its bundle in the behat environment
+                    sed -i "s/\['test' => true\]/['test' => true, 'behat' => true]/g" config/bundles.php
+
+                    # Symfony 8.1 framework-bundle recipe ships a Kernel limiting APP_ENV to getAllowedEnvs()
+                    if grep -q getAllowedEnvs src/Kernel.php && ! grep -q "'behat'" src/Kernel.php; then
+                        perl -0pi -e 's/(function getAllowedEnvs\(\): array\s*\{\s*return \[)([^\]]*?)[\s,]*\]/$1$2, \x27behat\x27]/' src/Kernel.php
+                        grep -q "'behat'" src/Kernel.php || { echo "Could not add the behat environment to src/Kernel.php"; exit 1; }
+                        # The array can end with a comma, which must not be doubled
+                        ddev exec php -l src/Kernel.php
+                    fi
+
+                    # The help panel gets in the way of the tests, as in the Docker Compose based setup
+                    printf 'ibexa_integrated_help:\n    enabled: false\n' > config/packages/ibexa_integrated_help.yaml
+
+                    if [[ -f "$BEHAT_CONFIG" ]]; then
+                        cp "$BEHAT_CONFIG" behat.php
+                    else
+                        cp "vendor/ibexa/behat/$BEHAT_CONFIG" behat.php
+                    fi
+                    # The multirepository setup uses the OSS configuration
+                    [[ -f behat_ibexa_oss.php ]] || cp vendor/ibexa/behat/behat_ibexa_oss.php .
+
+            -   name: Add Selenium and switch the project to the behat environment
+                working-directory: project
+                env:
+                    SELENIUM_IMAGE: ${{ inputs.selenium-image }}
+                run: |
+                    cat > .ddev/docker-compose.selenium.yaml <<EOF
+                    services:
+                        selenium:
+                            image: ${SELENIUM_IMAGE}
+                            shm_size: 2gb
+                            environment:
+                                - SE_NODE_MAX_SESSIONS=2
+                                - SE_NODE_OVERRIDE_MAX_SESSIONS=true
+                            labels:
+                                com.ddev.site-name: \${DDEV_SITENAME}
+                                com.ddev.approot: \${DDEV_APPROOT}
+                    EOF
+
+                    cat > .ddev/.env.web <<EOF
+                    APP_ENV=behat
+                    APP_DEBUG=1
+                    APP_SECRET=2d4218d7b6c69a9f88da7b8986e64717b3c40948a7ba2b1ca309dc292472286d
+                    BEHAT_WEB_HOST=${WEB_HOST}
+                    EZP_TEST_REST_HOST=${WEB_HOST}
+                    WEB_HOST=${WEB_HOST}
+                    BEHAT_SELENIUM_HOST=${SELENIUM_HOST}
+                    SELENIUM_HOST=${SELENIUM_HOST}
+                    MINK_DEFAULT_SESSION=selenium
+                    EOF
+
+            -   name: Add the multihost
+                if: inputs.multihost
+                working-directory: project
+                run: |
+                    # The host names of the multihost setup of ibexa/docker. The nginx of DDEV is the default server of its port, so it answers to any host name,
+                    # the aliases only make the names resolve to the web container for Selenium and for PHP.
+                    cat > .ddev/docker-compose.multihost.yaml <<EOF
+                    services:
+                        web:
+                            networks:
+                                default:
+                                    aliases:
+                                        - site.example.com
+                                        - admin.example.com
+                                        - test.example.com
+                                        - test0.local
+                                        - test1.local
+                                        - test2.local
+                                        - test3.local
+                                        - test4.local
+                                        - test5.local
+                                        - test6.local
+                                        - test7.local
+                                        - test8.local
+                                        - test9.local
+                    EOF
+
+            -   name: Add the cache service
+                if: inputs.cache-image != ''
+                working-directory: project
+                env:
+                    CACHE_IMAGE: ${{ inputs.cache-image }}
+                    CACHE_HOST: ${{ inputs.cache-host }}
+                run: |
+                    # Valkey is started without persistence, as in the Docker Compose based setup
+                    command=''
+                    if [[ "$CACHE_HOST" == valkey ]]; then
+                        command='command: ["valkey-server", "--save", "", "--appendonly", "no"]'
+                    fi
+                    cat > .ddev/docker-compose.cache.yaml <<EOF
+                    services:
+                        ${CACHE_HOST}:
+                            image: ${CACHE_IMAGE}
+                            ${command}
+                            labels:
+                                com.ddev.site-name: \${DDEV_SITENAME}
+                                com.ddev.approot: \${DDEV_APPROOT}
+                    EOF
+                    cat >> .ddev/.env.web <<EOF
+                    CACHE_POOL=cache.redis
+                    CACHE_DSN=${CACHE_HOST}:6379
+                    EOF
+
+            -   name: Add Elasticsearch
+                if: inputs.search == 'elasticsearch'
+                working-directory: project
+                env:
+                    ELASTICSEARCH_IMAGE: ${{ inputs.elasticsearch-image }}
+                run: |
+                    cat > .ddev/docker-compose.search.yaml <<EOF
+                    services:
+                        elasticsearch:
+                            image: ${ELASTICSEARCH_IMAGE}
+                            environment:
+                                - discovery.type=single-node
+                                - xpack.security.enabled=false
+                                - xpack.security.http.ssl.enabled=false
+                                - ES_JAVA_OPTS=-Xms1g -Xmx1g
+                            labels:
+                                com.ddev.site-name: \${DDEV_SITENAME}
+                                com.ddev.approot: \${DDEV_APPROOT}
+                    EOF
+                    cat >> .ddev/.env.web <<EOF
+                    SEARCH_ENGINE=elasticsearch
+                    ELASTICSEARCH_DSN=elasticsearch:9200
+                    EOF
+
+            -   name: Add Solr
+                if: inputs.search == 'solr'
+                working-directory: project
+                run: |
+                    mkdir -p doc/docker
+                    cp ../docker-files/docker/Dockerfile-solr10 doc/docker/
+                    cat > .ddev/docker-compose.search.yaml <<EOF
+                    services:
+                        solr:
+                            build:
+                                context: ..
+                                dockerfile: doc/docker/Dockerfile-solr10
+                            labels:
+                                com.ddev.site-name: \${DDEV_SITENAME}
+                                com.ddev.approot: \${DDEV_APPROOT}
+                    EOF
+                    cat >> .ddev/.env.web <<EOF
+                    SEARCH_ENGINE=solr
+                    SOLR_DSN=http://solr:8983/solr
+                    EOF
+
+            -   name: Add Varnish
+                if: inputs.varnish
+                working-directory: project
+                run: |
+                    mkdir -p doc/docker
+                    cp ../docker-files/docker/Dockerfile-varnish doc/docker/
+                    cp -r ../docker-files/docker/entrypoint doc/docker/
+                    cat > .ddev/docker-compose.varnish.yaml <<EOF
+                    services:
+                        varnish:
+                            build:
+                                context: ..
+                                dockerfile: doc/docker/Dockerfile-varnish
+                            environment:
+                                - VARNISH_MALLOC_SIZE=256m
+                            command: ["--acl-add", "web", "--debug-acl-add", "web"]
+                            depends_on:
+                                - web
+                            labels:
+                                com.ddev.site-name: \${DDEV_SITENAME}
+                                com.ddev.approot: \${DDEV_APPROOT}
+                    EOF
+                    # Never do this in production: the PHP container is the one that purges Varnish here
+                    cat >> .ddev/.env.web <<EOF
+                    APP_HTTP_CACHE=0
+                    TRUSTED_PROXIES=REMOTE_ADDR
+                    HTTPCACHE_PURGE_SERVER=http://varnish
+                    HTTPCACHE_PURGE_TYPE=varnish
+                    EOF
+
+            -   name: Restart DDEV with the services of the setup
+                working-directory: project
+                run: |
+                    cat .ddev/.env.web
+                    ddev restart
+
+                    ddev exec printenv | grep -E '^(APP_ENV|APP_DEBUG|.*WEB_HOST|.*SELENIUM_HOST|EZP_TEST_REST_HOST|MINK_DEFAULT_SESSION|SEARCH_ENGINE|CACHE_POOL|CACHE_DSN|HTTPCACHE_PURGE_.*|DATABASE_URL)=' | sort
+                    ddev exec php bin/console cache:clear
+                    ddev exec composer run post-install-cmd --ansi
+                    docker ps --format 'table {{.Names}}\t{{.Image}}\t{{.Status}}'
+
+            -   name: Index the content in the search engine
+                if: inputs.search != ''
+                timeout-minutes: 20
+                working-directory: project
+                env:
+                    SEARCH: ${{ inputs.search }}
+                run: |
+                    # Waits at most 3 minutes, a health check answering 408 or 503 is a failure here
+                    wait_for() {
+                        for i in $(seq 1 90); do
+                            if ddev exec "curl --silent --fail --max-time 5 '$2' > /dev/null"; then
+                                echo "$1 is ready after about $((i * 2)) s"
+                                return 0
+                            fi
+                            sleep 2
+                        done
+                        echo "$1 is not ready after 3 minutes"
+                        docker ps -a --format 'table {{.Names}}\t{{.Image}}\t{{.Status}}'
+                        free -m
+                        df -h /
+                        for container in $(docker ps -a --format '{{.Names}}' | grep -E 'elasticsearch|solr'); do
+                            echo "=== $container"
+                            docker logs --tail 100 "$container" || true
+                        done
+                        ddev exec "curl --silent --max-time 10 '$2'" || true
+                        return 1
+                    }
+
+                    if [[ "$SEARCH" == elasticsearch ]]; then
+                        wait_for Elasticsearch 'http://elasticsearch:9200/_cluster/health?wait_for_status=yellow&timeout=5s'
+                        ddev exec php bin/console ibexa:elasticsearch:put-index-template
+                    else
+                        wait_for Solr 'http://solr:8983/solr/collection1/admin/ping'
+                    fi
+                    ddev exec php bin/console ibexa:reindex
+
+            -   name: Set up the multirepository
+                if: inputs.multirepository
+                working-directory: project
+                run: |
+                    # Drop the database used by the default connection
+                    ddev exec php bin/console doctrine:database:drop --connection=default --force
+                    # Clear the SPI cache
+                    ddev exec 'php bin/console cache:pool:clear ${CACHE_POOL:-cache.tagaware.filesystem}'
+                    # Run the setup
+                    ddev exec vendor/bin/ibexabehat --mode=standard --profile=setup --suite=multirepository -c=behat_ibexa_oss.php --tags=@multirepository
+                    ddev exec composer run post-install-cmd --ansi
+                    # Reinstall the database using the new repository
+                    ddev exec php bin/console ibexa:install --no-interaction
+
+            -   name: Check that the back office responds in the behat environment
+                working-directory: project
+                run: |
+                    status=$(ddev exec curl --silent --output /dev/null --write-out '%{http_code}' http://localhost/admin/login)
+                    echo "GET /admin/login returned $status"
+                    [[ "$status" == "200" ]]
+
+            -   name: Check that Selenium reaches the site
+                working-directory: project
+                run: |
+                    # The probes run in the Selenium container: the browser reaches the site from there, over the network of DDEV
+                    selenium=$(docker ps --filter label=com.docker.compose.service=selenium --format '{{.Names}}' | head -n 1)
+                    [[ -n "$selenium" ]]
+                    status_page=$(docker exec "$selenium" curl --silent --fail --retry 30 --retry-connrefused --retry-delay 2 http://localhost:4444/status)
+                    echo "${status_page:0:300}"
+                    status=$(docker exec "$selenium" curl --silent --retry 30 --retry-connrefused --retry-delay 2 --output /dev/null --write-out '%{http_code}' "$WEB_HOST/admin/login")
+                    echo "GET $WEB_HOST/admin/login from Selenium returned $status"
+                    [[ "$status" == "200" ]]
+
+            -   name: Run the first phase of tests setup
+                working-directory: project
+                run: ddev exec vendor/bin/ibexabehat $BEHAT_SETUP_PHASE_1
+
+            -   name: Run the second phase of tests setup
+                working-directory: project
+                run: ddev exec vendor/bin/ibexabehat $BEHAT_SETUP_PHASE_2
+
+            -   name: Run tests
+                working-directory: project
+                env:
+                    TEST_SUITE: ${{ inputs.test-suite }}
+                    GROUP_COUNT: ${{ needs.setup-jobs.outputs.job-count }}
+                    GROUP_OFFSET: ${{ matrix.offset }}
+                run: |
+                    arguments="$TEST_SUITE"
+                    if [[ "$GROUP_COUNT" -gt 1 ]]; then
+                        arguments="$arguments --group-count=$GROUP_COUNT --group-offset=$GROUP_OFFSET"
+                    fi
+                    ddev exec vendor/bin/ibexabehat $arguments --process=1
+
+            -   name: Create the Slack message
+                if: always() && github.event_name != 'pull_request'
+                env:
+                    JOB_STATUS: ${{ job.status }}
+                    DESCRIPTION: ${{ inputs.description }}
+                    GROUP_COUNT: ${{ needs.setup-jobs.outputs.job-count }}
+                    GROUP_OFFSET: ${{ matrix.offset }}
+                run: |
+                    emoji=':x:'
+                    [[ "$JOB_STATUS" == success ]] && emoji=':white_check_mark:'
+                    # The setup, and the group of the tests when they are split, numbered from 1
+                    group=''
+                    [[ "$GROUP_COUNT" -gt 1 ]] && group=", $((GROUP_OFFSET + 1)) of $GROUP_COUNT"
+                    text="$emoji *$GITHUB_REPOSITORY*:*$GITHUB_REF_NAME* ($GITHUB_ACTOR) | <$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID|Details> | $DESCRIPTION$group"
+                    echo "SLACK_PAYLOAD=$(jq -nc --arg text "$text" '{blocks: [{type: "section", text: {type: "mrkdwn", text: $text}}]}')" >> "$GITHUB_ENV"
+
+            -   name: Send the notification about the result
+                if: always() && github.event_name != 'pull_request' && (job.status != 'success' || github.event.inputs.send-success-notification == 'true')
+                uses: slackapi/slack-github-action@45a88b9581bfab2566dc881e2cd66d334e621e2c # v3.0.3
+                with:
+                    webhook: ${{ secrets.SLACK_WEBHOOK_URL }}
+                    webhook-type: incoming-webhook
+                    payload: ${{ env.SLACK_PAYLOAD }}
+
+            -   name: Show logs
+                if: failure()
+                working-directory: project
+                run: |
+                    ddev logs --tail 200 || true
+                    for container in $(docker ps --format '{{.Names}}' | grep -E 'selenium|elasticsearch|solr|varnish|redis|valkey'); do
+                        echo "=== $container"
+                        docker logs --tail 100 "$container" || true
+                    done
+                    tail -n 200 var/log/*.log || true
