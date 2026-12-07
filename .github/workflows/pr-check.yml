@@ -5,6 +5,7 @@ on:
 jobs:
   test-base-branch:
     name: Pull Request base branch verification
+    if: github.event.pull_request.state == 'open'
     runs-on: ubuntu-26.04
     steps:
       - name: Get PR's composer.json
