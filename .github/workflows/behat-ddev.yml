@@ -196,25 +196,123 @@ jobs:
                     token: ${{ steps.generate_token.outputs.token }}
                     path: docker-files
 
-            -   name: Set up the project in DDEV
-                uses: ibexa/gh-workflows/actions/setup-ddev-project@main
-                with:
-                    satis-key: ${{ secrets.SATIS_NETWORK_KEY }}
-                    satis-token: ${{ secrets.SATIS_NETWORK_TOKEN }}
-                    github-token: ${{ steps.generate_token.outputs.token }}
-                    ddev-version: ${{ inputs.ddev-version }}
-                    project-name: ${{ inputs.project-name }}
-                    php-version: ${{ inputs.php-version }}
-                    nodejs-version: ${{ inputs.nodejs-version }}
-                    database: ${{ inputs.database }}
-                    database-url: ${{ inputs.database-url }}
-                    extra-packages: '${{ inputs.base-packages }} ${{ inputs.extra-packages }}'
-                    install-recipes: ${{ inputs.install-recipes }}
+            -   name: Add composer keys for private packagist
+                working-directory: project
+                run: composer config http-basic.updates.ibexa.co $SATIS_NETWORK_KEY $SATIS_NETWORK_TOKEN
+                env:
+                    SATIS_NETWORK_KEY: ${{ secrets.SATIS_NETWORK_KEY }}
+                    SATIS_NETWORK_TOKEN: ${{ secrets.SATIS_NETWORK_TOKEN }}
 
-            -   name: Check that the recipe of the project was applied
+            -   name: Add composer key for GitHub App
+                working-directory: project
+                run: composer config github-oauth.github.com $GITHUB_TOKEN
+                env:
+                    GITHUB_TOKEN: ${{ steps.generate_token.outputs.token }}
+
+            -   name: Make the project use the tested package
+                working-directory: project
+                run: |
+                    name=$(jq -r '.name' .package/composer.json)
+                    version=$(jq -r '.extra["branch-alias"] | to_entries[0].value' .package/composer.json)
+                    echo "Tested package: $name ($version)"
+
+                    jq --indent 4 --arg name "$name" --arg version "$version" '
+                        .repositories = [{
+                            "type": "path",
+                            "url": "./.package",
+                            "options": {"symlink": false, "versions": {($name): $version}}
+                        }] + (.repositories // [])
+                    ' composer.json > composer.json.new
+                    mv composer.json.new composer.json
+
+            -   name: Add related pull requests
+                if: hashFiles('project/.package/dependencies.json') != ''
+                working-directory: project
+                run: |
+                    dependencies=.package/dependencies.json
+                    cat "$dependencies"
+
+                    endpoint=$(jq -r '.recipesEndpoint // ""' "$dependencies")
+                    if [[ -n "$endpoint" ]]; then
+                        echo "Switching the Symfony Flex endpoint to $endpoint"
+                        jq --indent 4 --arg endpoint "$endpoint" '.extra.symfony.endpoint = $endpoint' composer.json > composer.json.new
+                        mv composer.json.new composer.json
+                    fi
+
+                    jq --indent 4 --slurpfile deps "$dependencies" '
+                        .repositories = (
+                            [$deps[0].packages[] | select(.shouldBeAddedAsVCS == true) | {"type": "vcs", "url": .repositoryUrl}]
+                            + (.repositories // [])
+                        )
+                        | .require += ([$deps[0].packages[] | {(.package): .requirement}] | add // {})
+                    ' composer.json > composer.json.new
+                    mv composer.json.new composer.json
+
+            -   name: Add extra packages
+                if: inputs.base-packages != '' || inputs.extra-packages != ''
+                working-directory: project
+                run: |
+                    jq --indent 4 --arg packages "$EXTRA_PACKAGES" '
+                        .require += ($packages | split(" ") | map(select(. != "") | split(":") | {(.[0]): .[1]}) | add)
+                    ' composer.json > composer.json.new
+                    mv composer.json.new composer.json
+                env:
+                    EXTRA_PACKAGES: ${{ inputs.base-packages }} ${{ inputs.extra-packages }}
+
+            -   name: Set up DDEV
+                uses: ddev/github-action-setup-ddev@fdf2f5c97943bae638f31df6df86f1defa6210c0 # v1.12.1
+                with:
+                    ddevDir: project
+                    version: ${{ inputs.ddev-version }}
+                    autostart: false
+
+            -   name: Configure and start the DDEV project
+                working-directory: project
+                run: |
+                    ddev config \
+                        --project-name="$PROJECT_NAME" \
+                        --project-type=symfony \
+                        --docroot=public \
+                        --php-version="$PHP_VERSION" \
+                        --nodejs-version="$NODEJS_VERSION" \
+                        --database="$DATABASE" \
+                        --web-environment-add="DATABASE_URL=$DATABASE_URL"
+                    ddev start
+                env:
+                    PROJECT_NAME: ${{ inputs.project-name }}
+                    PHP_VERSION: ${{ inputs.php-version }}
+                    NODEJS_VERSION: ${{ inputs.nodejs-version }}
+                    DATABASE: ${{ inputs.database }}
+                    DATABASE_URL: ${{ inputs.database-url }}
+
+            -   name: Install dependencies
+                working-directory: project
+                run: |
+                    cat composer.json
+                    # The scripts (yarn, assets) run after the recipes, which can change the frontend files. Same order as ibexa/ci-scripts
+                    ddev composer update --with-all-dependencies --no-interaction --no-scripts --ansi
+
+            -   name: Install recipes
                 if: inputs.install-recipes != ''
                 working-directory: project
-                run: grep -q ibexa_front config/packages/security.yaml
+                run: |
+                    # Flex asks before overwriting a file that has uncommitted changes and answers no without a terminal, so stage the project first
+                    git add -A -- . ':!.package' ':!auth.json'
+                    ddev composer recipes:install $RECIPES --force --reset --no-interaction --ansi
+                    git diff --cached --stat -- config | tail -n 20 || true
+                    grep -q ibexa_front config/packages/security.yaml
+                env:
+                    RECIPES: ${{ inputs.install-recipes }}
+
+            -   name: Run Composer scripts
+                working-directory: project
+                run: ddev composer run-script post-update-cmd --no-interaction --ansi
+
+            -   name: Install data
+                working-directory: project
+                run: |
+                    ddev exec php bin/console ibexa:install --no-interaction
+                    ddev exec php bin/console ibexa:reindex
 
             -   name: Prepare the project for Behat
                 working-directory: project
