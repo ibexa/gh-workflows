@@ -549,13 +549,21 @@ jobs:
             -   name: Set up the multirepository
                 if: inputs.multirepository
                 working-directory: project
+                env:
+                    SEARCH: ${{ inputs.search }}
                 run: |
+                    # The generic scenario is tagged @multirepository, the ones of Elasticsearch and Solr are tagged @elastic and @solr
+                    case "$SEARCH" in
+                        solr) tags='~@elastic' ;;
+                        elasticsearch) tags='~@solr' ;;
+                        *) tags='@multirepository' ;;
+                    esac
                     # Drop the database used by the default connection
                     ddev exec php bin/console doctrine:database:drop --connection=default --force
                     # Clear the SPI cache
                     ddev exec 'php bin/console cache:pool:clear ${CACHE_POOL:-cache.tagaware.filesystem}'
                     # Run the setup
-                    ddev exec vendor/bin/ibexabehat --mode=standard --profile=setup --suite=multirepository -c=behat_ibexa_oss.php --tags=@multirepository
+                    ddev exec vendor/bin/ibexabehat --mode=standard --profile=setup --suite=multirepository -c=behat_ibexa_oss.php "--tags=$tags"
                     ddev exec composer run post-install-cmd --ansi
                     # Reinstall the database using the new repository
                     ddev exec php bin/console ibexa:install --no-interaction
