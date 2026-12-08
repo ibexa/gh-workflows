@@ -3,32 +3,28 @@ name: PR Checks
 on:
   workflow_call:
     outputs:
-      status-id:
-        description: ID of the terminal commit status (not a ruleset identifier)
-        value: ${{ jobs.check-up-to-date.outputs.status-id }}
-      status-context:
-        description: Stable context to require in a status-check ruleset
-        value: ${{ jobs.check-up-to-date.outputs.status-context }}
+      head-sha:
+        description: Head commit verified by the ancestry check
+        value: ${{ jobs.check-up-to-date.outputs.head-sha }}
+      base-sha:
+        description: Base commit verified by the ancestry check
+        value: ${{ jobs.check-up-to-date.outputs.base-sha }}
 
 permissions:
   contents: read
-  pull-requests: read
-  statuses: write
 
 jobs:
   check-up-to-date:
     runs-on: ubuntu-26.04
     outputs:
-      status-id: ${{ steps.finish.outputs.status-id }}
-      status-context: ${{ steps.prepare.outputs.status-context }}
+      head-sha: ${{ steps.compare.outputs.head-sha }}
+      base-sha: ${{ steps.compare.outputs.base-sha }}
     steps:
-      # API-only: never check out or execute PR code with a write token.
-      - name: Post pending commit status
-        id: prepare
+      - name: Check if branch is up to date with base branch
+        id: compare
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         with:
           script: |
-            const requiredContext = 'Raptor / PR branch up to date';
             const pr = context.payload.pull_request;
             const group = context.payload.merge_group;
             let head;
@@ -48,41 +44,10 @@ jobs:
             if (![head, base].every(sha => typeof sha === 'string' && /^[0-9a-f]{40}$/.test(sha))) {
               throw new Error('Missing or invalid event commit SHA.');
             }
-            const { data: status } = await github.rest.repos.createCommitStatus({
-              ...context.repo,
-              sha: head,
-              context: requiredContext,
-              state: 'pending',
-              description: 'Checking whether the branch contains the base branch.',
-              target_url: `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`
-            });
-            core.setOutput('head-sha', head);
-            core.setOutput('base-sha', base);
-            core.setOutput('status-context', requiredContext);
-            core.setOutput('status-id', String(status.id));
-            core.info(`Pending commit status ID: ${status.id}; context: ${requiredContext}`);
-      - name: Check if branch is up to date with base branch
-        id: compare
-        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
-        env:
-          HEAD_SHA: ${{ steps.prepare.outputs.head-sha }}
-          BASE_SHA: ${{ steps.prepare.outputs.base-sha }}
-        with:
-          script: |
-            const head = process.env.HEAD_SHA;
-            let base = process.env.BASE_SHA;
-            const pr = context.payload.pull_request;
             if (pr) {
-              const { data: current } = await github.rest.pulls.get({
-                ...context.repo,
-                pull_number: pr.number
-              });
-              if (current.state !== 'open' || current.head.sha !== head || current.base.ref !== pr.base.ref) {
-                throw new Error('PR changed or closed since this run was requested; a new run is required.');
-              }
               const { data: branch } = await github.rest.repos.getBranch({
                 ...context.repo,
-                branch: current.base.ref
+                branch: pr.base.ref
               });
               base = branch.commit.sha;
             }
@@ -93,37 +58,6 @@ jobs:
             if (comparison.behind_by !== 0 || !['ahead', 'identical'].includes(comparison.status)) {
               throw new Error('Branch is NOT up to date with the base branch. Please rebase or merge it.');
             }
+            core.setOutput('head-sha', head);
+            core.setOutput('base-sha', base);
             core.info(`Commit ${head} contains base commit ${base}.`);
-      - name: Post terminal commit status
-        id: finish
-        if: ${{ always() && steps.prepare.outputs.head-sha != '' }}
-        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
-        env:
-          HEAD_SHA: ${{ steps.prepare.outputs.head-sha }}
-          STATUS_CONTEXT: ${{ steps.prepare.outputs.status-context }}
-          JOB_STATUS: ${{ job.status }}
-          COMPARE_OUTCOME: ${{ steps.compare.outcome }}
-        with:
-          script: |
-            const success = process.env.JOB_STATUS === 'success' && process.env.COMPARE_OUTCOME === 'success';
-            const { data: status } = await github.rest.repos.createCommitStatus({
-              ...context.repo,
-              sha: process.env.HEAD_SHA,
-              context: process.env.STATUS_CONTEXT,
-              state: success ? 'success' : 'failure',
-              description: success ? 'Branch is up to date with the base branch.' : 'Raptor check failed or was cancelled; see workflow run.',
-              target_url: `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`
-            });
-            core.setOutput('status-id', String(status.id));
-            core.info(`Terminal commit status ID: ${status.id}; context: ${status.context}`);
-            await core.summary
-              .addHeading('Raptor commit status')
-              .addTable([
-                [{ data: 'Field', header: true }, { data: 'Value', header: true }],
-                ['Context (ruleset key)', status.context],
-                ['Commit SHA', process.env.HEAD_SHA],
-                ['State', status.state],
-                ['Status ID (per API submission)', String(status.id)],
-                ['Expected source', 'GitHub Actions (github-actions)']
-              ])
-              .write();

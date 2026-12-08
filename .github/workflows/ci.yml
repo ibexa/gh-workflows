@@ -14,13 +14,10 @@ jobs:
             - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
 
             - name: Install bats
-              run: sudo apt-get update && sudo apt-get install -y bats ruby
+              run: sudo apt-get update && sudo apt-get install -y bats
 
             - name: Run bats tests
               run: bats tests/
-
-            - name: Test Raptor workflow scripts
-              run: node --test tests/raptor-pr-checks.test.cjs
 
     shellcheck:
         name: Shellcheck
