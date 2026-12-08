@@ -1,9 +1,18 @@
 name: Raptor Required PR Checks
 
 on:
-  pull_request: ~
+  pull_request_target: ~
+  merge_group: ~
+
+permissions:
+  contents: read
+  pull-requests: read
+  statuses: write
+
+concurrency:
+  group: raptor-required-${{ github.event.pull_request.number || github.event.merge_group.head_sha }}
+  cancel-in-progress: false
 
 jobs:
   check-up-to-date:
     uses: ibexa/gh-workflows/.github/workflows/raptor-pr-checks.yml@main
-    secrets: inherit
