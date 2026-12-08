@@ -2,23 +2,15 @@
 
 ## Raptor required PR checks
 
-`.github/workflows/raptor-required-pr-checks.yml` calls the reusable
-`raptor-pr-checks.yml` and publishes **`Raptor / PR branch up to date`** on the
-PR head commit (or merge-group head). The expected source is GitHub Actions
-(`github-actions`, app ID `15368`). Per-run status IDs are recorded in logs,
-the summary, and `finish-status.outputs.status-id`; they are not ruleset keys.
+`.github/workflows/raptor-required-pr-checks.yml` already produces the native
+check **`check-up-to-date / check-up-to-date`**, with GitHub Actions as its
+source (app ID `15368`). This was verified in an existing
+[ruleset-injected run](https://github.com/ibexa/aimodel.engine/actions/runs/45373742642).
+Require that context, not a per-run check ID; no custom status API is needed.
 
-Only the API-only required-workflow wrapper requests status-write permissions.
-Existing `pull_request` callers of the reusable check still need only
-`contents: read`, including fork PRs; no caller changes or secrets are required.
-The reusable check exposes the verified `head-sha` and `base-sha` outputs.
-
-Retain the required-workflow rule and strict up-to-date enforcement: another
-Actions workflow can publish the same context, and statuses do not refresh on
-base-branch pushes. Failures/cancellation never publish success; forced stops
-or API errors can prevent finalization. Verify target-repository permissions,
-Actions policies, and actual status attribution during rollout. Both workflow
-changes must reach `main` together because the wrapper calls `@main`.
+Keep strict/up-to-date enforcement in the organization ruleset for freshness
+after base-branch pushes, and retain the required workflow for provenance.
+Existing workflows and their consumers are unchanged.
 
 ## Actions
 

@@ -1,63 +1,32 @@
 name: PR Checks
 
 on:
-  workflow_call:
-    outputs:
-      head-sha:
-        description: Head commit verified by the ancestry check
-        value: ${{ jobs.check-up-to-date.outputs.head-sha }}
-      base-sha:
-        description: Base commit verified by the ancestry check
-        value: ${{ jobs.check-up-to-date.outputs.base-sha }}
-
-permissions:
-  contents: read
+  workflow_call: ~
 
 jobs:
   check-up-to-date:
     runs-on: ubuntu-26.04
-    outputs:
-      head-sha: ${{ steps.compare.outputs.head-sha }}
-      base-sha: ${{ steps.compare.outputs.base-sha }}
     steps:
-      - name: Check if branch is up to date with base branch
-        id: compare
-        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+      - name: Checkout PR branch
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          script: |
-            const pr = context.payload.pull_request;
-            const group = context.payload.merge_group;
-            let head;
-            let base;
-            if (['pull_request', 'pull_request_target'].includes(context.eventName) && pr) {
-              if (pr.base.repo.full_name !== `${context.repo.owner}/${context.repo.repo}`) {
-                throw new Error('PR base repository does not match the workflow repository.');
-              }
-              head = pr.head.sha;
-              base = pr.base.sha;
-            } else if (context.eventName === 'merge_group' && group) {
-              head = group.head_sha;
-              base = group.base_sha;
-            } else {
-              throw new Error(`Unsupported Raptor event: ${context.eventName}`);
-            }
-            if (![head, base].every(sha => typeof sha === 'string' && /^[0-9a-f]{40}$/.test(sha))) {
-              throw new Error('Missing or invalid event commit SHA.');
-            }
-            if (pr) {
-              const { data: branch } = await github.rest.repos.getBranch({
-                ...context.repo,
-                branch: pr.base.ref
-              });
-              base = branch.commit.sha;
-            }
-            const { data: comparison } = await github.rest.repos.compareCommitsWithBasehead({
-              ...context.repo,
-              basehead: `${base}...${head}`
-            });
-            if (comparison.behind_by !== 0 || !['ahead', 'identical'].includes(comparison.status)) {
-              throw new Error('Branch is NOT up to date with the base branch. Please rebase or merge it.');
-            }
-            core.setOutput('head-sha', head);
-            core.setOutput('base-sha', base);
-            core.info(`Commit ${head} contains base commit ${base}.`);
+          fetch-depth: 0
+      - name: Check if branch is up to date with base branch
+        env:
+          BASE_BRANCH: ${{ github.event.pull_request.base.ref }}
+        run: |
+          set -e
+          echo "Base branch: $BASE_BRANCH"
+          echo "PR branch: $GITHUB_HEAD_REF"
+          git fetch origin "$BASE_BRANCH"
+          git fetch origin "$GITHUB_HEAD_REF"
+          BASE_BRANCH_HEAD=$(git rev-parse "origin/$BASE_BRANCH")
+          MERGE_BASE=$(git merge-base HEAD "origin/$BASE_BRANCH")
+          echo "BASE_BRANCH_HEAD: $BASE_BRANCH_HEAD"
+          echo "MERGE_BASE: $MERGE_BASE"
+          if [ "$MERGE_BASE" = "$BASE_BRANCH_HEAD" ]; then
+            echo "Branch is up to date with $BASE_BRANCH."
+          else
+            echo "Branch is NOT up to date with $BASE_BRANCH. Please rebase or merge $BASE_BRANCH." >&2
+            exit 1
+          fi
