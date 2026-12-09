@@ -95,13 +95,13 @@ on:
                 type: string
                 default: ''
             setup-phase-1:
-                description: 'Behat arguments of the first phase of the tests setup'
+                description: 'Behat arguments of the first phase of the tests setup, empty to skip it'
                 type: string
-                required: true
+                default: ''
             setup-phase-2:
-                description: 'Behat arguments of the second phase of the tests setup'
+                description: 'Behat arguments of the second phase of the tests setup, empty to skip it'
                 type: string
-                required: true
+                default: ''
             test-suite:
                 description: 'Behat arguments of the tests to run'
                 type: string
@@ -588,10 +588,12 @@ jobs:
                     [[ "$status" == "200" ]]
 
             -   name: Run the first phase of tests setup
+                if: inputs.setup-phase-1 != ''
                 working-directory: project
                 run: ddev exec vendor/bin/ibexabehat $BEHAT_SETUP_PHASE_1
 
             -   name: Run the second phase of tests setup
+                if: inputs.setup-phase-2 != ''
                 working-directory: project
                 run: ddev exec vendor/bin/ibexabehat $BEHAT_SETUP_PHASE_2
 
