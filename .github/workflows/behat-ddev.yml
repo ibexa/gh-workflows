@@ -225,6 +225,18 @@ jobs:
                     ' composer.json > composer.json.new
                     mv composer.json.new composer.json
 
+            # Before the related pull requests: a package in both is taken from dependencies.json, not from the defaults of base-packages
+            -   name: Add extra packages
+                if: inputs.base-packages != '' || inputs.extra-packages != ''
+                working-directory: project
+                run: |
+                    jq --indent 4 --arg packages "$EXTRA_PACKAGES" '
+                        .require += ($packages | split(" ") | map(select(. != "") | split(":") | {(.[0]): .[1]}) | add)
+                    ' composer.json > composer.json.new
+                    mv composer.json.new composer.json
+                env:
+                    EXTRA_PACKAGES: ${{ inputs.base-packages }} ${{ inputs.extra-packages }}
+
             -   name: Add related pull requests
                 if: hashFiles('project/.package/dependencies.json') != ''
                 working-directory: project
@@ -247,17 +259,6 @@ jobs:
                         | .require += ([$deps[0].packages[] | {(.package): .requirement}] | add // {})
                     ' composer.json > composer.json.new
                     mv composer.json.new composer.json
-
-            -   name: Add extra packages
-                if: inputs.base-packages != '' || inputs.extra-packages != ''
-                working-directory: project
-                run: |
-                    jq --indent 4 --arg packages "$EXTRA_PACKAGES" '
-                        .require += ($packages | split(" ") | map(select(. != "") | split(":") | {(.[0]): .[1]}) | add)
-                    ' composer.json > composer.json.new
-                    mv composer.json.new composer.json
-                env:
-                    EXTRA_PACKAGES: ${{ inputs.base-packages }} ${{ inputs.extra-packages }}
 
             -   name: Set up DDEV
                 uses: ddev/github-action-setup-ddev@fdf2f5c97943bae638f31df6df86f1defa6210c0 # v1.12.1
