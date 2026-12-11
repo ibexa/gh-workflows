@@ -121,6 +121,16 @@ on:
                 required: true
             SLACK_WEBHOOK_URL:
                 required: false
+            CLOUDINARY_URL:
+                description: 'Cloudinary of the visual tests (ibexa/visual-testing)'
+                required: false
+            LAMBDATEST_PROJECT_TOKEN:
+                description: 'LambdaTest project of the visual tests (ibexa/visual-testing)'
+                required: false
+            LAMBDATEST_USERNAME:
+                required: false
+            LAMBDATEST_ACCESS_KEY:
+                required: false
 
 env:
     # The DDEV web container reaches Selenium and Selenium reaches the site by service name
@@ -504,6 +514,21 @@ jobs:
                     HTTPCACHE_PURGE_SERVER=http://varnish
                     HTTPCACHE_PURGE_TYPE=varnish
                     EOF
+
+            -   name: Add the secrets of the visual tests
+                working-directory: project
+                env:
+                    CLOUDINARY_URL: ${{ secrets.CLOUDINARY_URL }}
+                    LAMBDATEST_PROJECT_TOKEN: ${{ secrets.LAMBDATEST_PROJECT_TOKEN }}
+                    LAMBDATEST_USERNAME: ${{ secrets.LAMBDATEST_USERNAME }}
+                    LAMBDATEST_ACCESS_KEY: ${{ secrets.LAMBDATEST_ACCESS_KEY }}
+                run: |
+                    # Same variables as the ones ibexa/docker passes to the app container (lambdatest.yml), only those that the caller provided
+                    for name in CLOUDINARY_URL LAMBDATEST_PROJECT_TOKEN LAMBDATEST_USERNAME LAMBDATEST_ACCESS_KEY; do
+                        if [[ -n "${!name}" ]]; then
+                            echo "$name=${!name}" >> .ddev/.env.web
+                        fi
+                    done
 
             -   name: Restart DDEV with the services of the setup
                 working-directory: project
