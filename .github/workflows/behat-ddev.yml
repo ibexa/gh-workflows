@@ -285,6 +285,12 @@ jobs:
                     DATABASE: ${{ inputs.database }}
                     DATABASE_URL: ${{ inputs.database-url }}
 
+            -   name: Ignore the known unsolvable advisories
+                uses: ibexa/gh-workflows/actions/composer-audit-ignore@main
+                with:
+                    php-version: ${{ inputs.php-version }}
+                    working-directory: project
+
             -   name: Install dependencies
                 working-directory: project
                 run: |
