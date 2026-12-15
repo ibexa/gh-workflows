@@ -72,10 +72,9 @@ jobs:
           PREDECESSOR_REPOSITORY: ${{ inputs.predecessor-repository }}
           PREDECESSOR_TOKEN: ${{ steps.generate_token.outputs.token }}
 
-      # TODO: replace with the version-logic-action release that contains this SHA (v1.4.0)
       - name: Get previous release tag based on type
         id: prevrelease
-        uses: ibexa/version-logic-action@a43dcd4368a85269de6d7fbc0c75284862998ccb # ibx-x00-changelog
+        uses: ibexa/version-logic-action@0ccebf092734155cb8a8e68ce081e0662c4d1711 # v1.4.0
         with:
           currentTag: ${{ env.BUILD_TAG }}
           prevFullTag: ${{ steps.prevfull.outputs.tag }}
