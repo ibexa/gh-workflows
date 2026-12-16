@@ -49,3 +49,22 @@ jobs:
         env:
           PR_DATA: ${{ steps.pr.outputs.data }}
           BASE_DATA: ${{ steps.base.outputs.data }}
+
+  temporary-dependencies:
+    name: Temporary dependencies verification
+    if: github.event.pull_request.state == 'open'
+    runs-on: ubuntu-26.04
+    steps:
+      - name: Verify that dependencies.json is removed
+        shell: bash
+        run: |
+          # Lists the root directory instead of requesting the file, so that an API error is not taken for a missing file
+          files=$(gh api "/repos/${REPOSITORY}/contents/?ref=${SHA}" --jq '.[].name')
+          if grep -qxF 'dependencies.json' <<< "$files"; then
+            echo "::error title=Temporary dependencies::dependencies.json pins unmerged pull requests. Merge them first, then remove the file before merging this pull request."
+            exit 1
+          fi
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
+          SHA: ${{ github.event.pull_request.head.sha }}
