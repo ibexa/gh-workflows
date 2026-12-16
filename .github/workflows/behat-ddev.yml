@@ -168,6 +168,8 @@ jobs:
         env:
             # Selenium opens the site through Varnish, when the setup has it
             WEB_HOST: ${{ inputs.varnish && 'http://varnish' || 'http://web' }}
+            # A run on a release tag (v6.0.0) tests the stable release: the project, the Docker files and the base packages are taken at that version, not from the development branches
+            STABLE_VERSION: ${{ github.ref_type == 'tag' && startsWith(github.ref_name, 'v') && substr(github.ref_name, 1, 100) || '' }}
             BEHAT_SETUP_PHASE_1: ${{ inputs.setup-phase-1 }}
             BEHAT_SETUP_PHASE_2: ${{ inputs.setup-phase-2 }}
 
@@ -184,7 +186,7 @@ jobs:
                 uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
                 with:
                     repository: ${{ inputs.skeleton-repository }}
-                    ref: ${{ inputs.skeleton-ref }}
+                    ref: ${{ env.STABLE_VERSION != '' && format('v{0}', env.STABLE_VERSION) || inputs.skeleton-ref }}
                     token: ${{ steps.generate_token.outputs.token }}
                     path: project
                     # The DDEV containers do not see the git mirror of Blacksmith that the checkout would otherwise borrow the objects from, and git fails in them
@@ -202,7 +204,7 @@ jobs:
                 uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
                 with:
                     repository: ibexa/docker
-                    ref: ${{ inputs.docker-ref }}
+                    ref: ${{ env.STABLE_VERSION != '' && format('v{0}', env.STABLE_VERSION) || inputs.docker-ref }}
                     token: ${{ steps.generate_token.outputs.token }}
                     path: docker-files
 
@@ -219,7 +221,9 @@ jobs:
                 env:
                     GITHUB_TOKEN: ${{ steps.generate_token.outputs.token }}
 
+            # A release tag is tested as published, like the stable scripts of ibexa/ci-scripts do: the project requires its packages at the tag version
             -   name: Make the project use the tested package
+                if: env.STABLE_VERSION == ''
                 working-directory: project
                 run: |
                     name=$(jq -r '.name' .package/composer.json)
@@ -240,6 +244,10 @@ jobs:
                 if: inputs.base-packages != '' || inputs.extra-packages != ''
                 working-directory: project
                 run: |
+                    # The defaults of base-packages are development constraints
+                    if [[ -n "$STABLE_VERSION" ]]; then
+                        EXTRA_PACKAGES=${EXTRA_PACKAGES//'~6.0.x-dev'/$STABLE_VERSION}
+                    fi
                     jq --indent 4 --arg packages "$EXTRA_PACKAGES" '
                         .require += ($packages | split(" ") | map(select(. != "") | split(":") | {(.[0]): .[1]}) | add)
                     ' composer.json > composer.json.new
