@@ -168,6 +168,8 @@ jobs:
         env:
             # Selenium opens the site through Varnish, when the setup has it
             WEB_HOST: ${{ inputs.varnish && 'http://varnish' || 'http://web' }}
+            # Set when the calling workflow runs on a release tag (e.g. v6.0.0): the released packages are tested then, not the development ones
+            RELEASE_TAG: ${{ github.ref_type == 'tag' && startsWith(github.ref_name, 'v') && github.ref_name || '' }}
             BEHAT_SETUP_PHASE_1: ${{ inputs.setup-phase-1 }}
             BEHAT_SETUP_PHASE_2: ${{ inputs.setup-phase-2 }}
 
@@ -184,7 +186,7 @@ jobs:
                 uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
                 with:
                     repository: ${{ inputs.skeleton-repository }}
-                    ref: ${{ inputs.skeleton-ref }}
+                    ref: ${{ env.RELEASE_TAG || inputs.skeleton-ref }}
                     token: ${{ steps.generate_token.outputs.token }}
                     path: project
                     # The DDEV containers do not see the git mirror of Blacksmith that the checkout would otherwise borrow the objects from, and git fails in them
@@ -202,7 +204,7 @@ jobs:
                 uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
                 with:
                     repository: ibexa/docker
-                    ref: ${{ inputs.docker-ref }}
+                    ref: ${{ env.RELEASE_TAG || inputs.docker-ref }}
                     token: ${{ steps.generate_token.outputs.token }}
                     path: docker-files
 
@@ -220,6 +222,7 @@ jobs:
                     GITHUB_TOKEN: ${{ steps.generate_token.outputs.token }}
 
             -   name: Make the project use the tested package
+                if: env.RELEASE_TAG == ''
                 working-directory: project
                 run: |
                     name=$(jq -r '.name' .package/composer.json)
@@ -245,7 +248,29 @@ jobs:
                     ' composer.json > composer.json.new
                     mv composer.json.new composer.json
                 env:
-                    EXTRA_PACKAGES: ${{ inputs.base-packages }} ${{ inputs.extra-packages }}
+                    # The base packages are development versions, a release gets its own below
+                    EXTRA_PACKAGES: ${{ env.RELEASE_TAG == '' && inputs.base-packages || '' }} ${{ inputs.extra-packages }}
+
+            # The skeleton of the release requires the product only. The tested package is set last: its constraint in extra-packages is a development one
+            -   name: Require the released packages
+                if: env.RELEASE_TAG != ''
+                working-directory: project
+                run: |
+                    name=$(jq -r '.name' .package/composer.json)
+                    echo "Tested package: $name ($RELEASE_TAG)"
+
+                    # ibexa/behat requires an alpha of mink-extension, which the stable skeleton does not allow by itself
+                    jq --indent 4 --arg name "$name" --arg tag "$RELEASE_TAG" '
+                        .require += {
+                            "friends-of-behat/mink-extension": "*@alpha",
+                            "ibexa/behat": $tag,
+                            "ibexa/connector-anthropic": $tag,
+                            "ibexa/connector-gemini": $tag,
+                            "ibexa/connector-raptor": $tag,
+                            ($name): $tag
+                        }
+                    ' composer.json > composer.json.new
+                    mv composer.json.new composer.json
 
             -   name: Add related pull requests
                 if: hashFiles('project/.package/dependencies.json') != ''
