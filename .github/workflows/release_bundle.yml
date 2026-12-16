@@ -16,11 +16,27 @@ jobs:
         run: |
           echo "BUILD_TAG=${GITHUB_REF/refs\/tags\//}" >> $GITHUB_ENV
 
+      - name: Get previous last full release
+        id: prevfull
+        # explicit bash enables pipefail, so a failed API call fails the step instead of yielding no tag
+        shell: bash
+        run: |
+          # Latest full release (no draft/pre-release) lower than the tag, compared numerically (v5.0.11 > v5.0.9)
+          TAG=$(gh api --paginate "/repos/$GITHUB_REPOSITORY/releases" | jq -r -s --arg current "$BUILD_TAG" '
+            def version: ltrimstr("v") | split("-")[0] | split(".") | map(tonumber);
+            [flatten[] | select((.draft or .prerelease) | not) | .tag_name | select(test("^v[0-9]+\\.[0-9]+\\.[0-9]+$"))]
+            | map(select(version < ($current | version))) | sort_by(version) | last // empty')
+          echo "Previous full release: ${TAG:-none}"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
       - name: Get previous release tag based on type
         id: prevrelease
-        uses: ibexa/version-logic-action@e15eb95abe03085d43bb35030a7fc9bb625ae7b7 # v1.3.2
+        uses: ibexa/version-logic-action@0ccebf092734155cb8a8e68ce081e0662c4d1711 # v1.4.0
         with:
           currentTag: ${{ env.BUILD_TAG }}
+          prevFullTag: ${{ steps.prevfull.outputs.tag }}
 
       - name: Generate changelog
         id: changelog
