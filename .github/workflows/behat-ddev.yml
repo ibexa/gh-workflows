@@ -85,7 +85,7 @@ on:
             varnish-version:
                 description: 'Varnish major version when varnish is set, as the suffix of the Dockerfile-varnish<version> of ibexa/docker (6 is Dockerfile-varnish)'
                 type: string
-                default: '6'
+                default: '9'
             varnish-trusted-proxy:
                 description: 'Add the web container to the trusted proxies of Varnish, so that it passes the X-Forwarded-* headers through'
                 type: boolean
