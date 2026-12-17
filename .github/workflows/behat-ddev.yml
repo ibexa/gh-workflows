@@ -82,6 +82,14 @@ on:
                 description: 'Put Varnish in front of the site'
                 type: boolean
                 default: false
+            varnish-version:
+                description: 'Varnish major version when varnish is set: 6 or 9'
+                type: string
+                default: '6'
+            varnish-trusted-proxy:
+                description: 'Add the web container to the trusted proxies of Varnish, so that it passes the X-Forwarded-* headers through'
+                type: boolean
+                default: false
             multirepository:
                 description: 'Set up the multirepository'
                 type: boolean
@@ -514,19 +522,31 @@ jobs:
             -   name: Add Varnish
                 if: inputs.varnish
                 working-directory: project
+                env:
+                    VARNISH_VERSION: ${{ inputs.varnish-version }}
+                    VARNISH_TRUSTED_PROXY: ${{ inputs.varnish-trusted-proxy }}
                 run: |
+                    case "$VARNISH_VERSION" in
+                        6) dockerfile=Dockerfile-varnish ;;
+                        9) dockerfile=Dockerfile-varnish9 ;;
+                        *) echo "::error::Unsupported varnish-version '$VARNISH_VERSION', use 6 or 9"; exit 1 ;;
+                    esac
+                    command='"--acl-add", "web", "--debug-acl-add", "web"'
+                    if [[ "$VARNISH_TRUSTED_PROXY" == "true" ]]; then
+                        command="$command, \"--trusted-proxy-add\", \"web\""
+                    fi
                     mkdir -p doc/docker
-                    cp ../docker-files/docker/Dockerfile-varnish doc/docker/
+                    cp "../docker-files/docker/$dockerfile" doc/docker/
                     cp -r ../docker-files/docker/entrypoint doc/docker/
                     cat > .ddev/docker-compose.varnish.yaml <<EOF
                     services:
                         varnish:
                             build:
                                 context: ..
-                                dockerfile: doc/docker/Dockerfile-varnish
+                                dockerfile: doc/docker/$dockerfile
                             environment:
                                 - VARNISH_MALLOC_SIZE=256m
-                            command: ["--acl-add", "web", "--debug-acl-add", "web"]
+                            command: [$command]
                             depends_on:
                                 - web
                             labels:
