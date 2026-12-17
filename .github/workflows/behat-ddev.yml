@@ -83,7 +83,7 @@ on:
                 type: boolean
                 default: false
             varnish-version:
-                description: 'Varnish major version when varnish is set: 6 or 9'
+                description: 'Varnish major version when varnish is set, as the suffix of the Dockerfile-varnish<version> of ibexa/docker (6 is Dockerfile-varnish)'
                 type: string
                 default: '6'
             varnish-trusted-proxy:
@@ -526,11 +526,13 @@ jobs:
                     VARNISH_VERSION: ${{ inputs.varnish-version }}
                     VARNISH_TRUSTED_PROXY: ${{ inputs.varnish-trusted-proxy }}
                 run: |
-                    case "$VARNISH_VERSION" in
-                        6) dockerfile=Dockerfile-varnish ;;
-                        9) dockerfile=Dockerfile-varnish9 ;;
-                        *) echo "::error::Unsupported varnish-version '$VARNISH_VERSION', use 6 or 9"; exit 1 ;;
-                    esac
+                    # ibexa/docker names the Varnish 6 image Dockerfile-varnish and the others Dockerfile-varnish<major>
+                    dockerfile=Dockerfile-varnish
+                    [[ "$VARNISH_VERSION" == "6" ]] || dockerfile="$dockerfile$VARNISH_VERSION"
+                    if [[ ! -f "../docker-files/docker/$dockerfile" ]]; then
+                        echo "::error::No $dockerfile in ibexa/docker for varnish-version '$VARNISH_VERSION'. Available: $(cd ../docker-files/docker && ls Dockerfile-varnish* | tr '\n' ' ')"
+                        exit 1
+                    fi
                     command='"--acl-add", "web", "--debug-acl-add", "web"'
                     if [[ "$VARNISH_TRUSTED_PROXY" == "true" ]]; then
                         command="$command, \"--trusted-proxy-add\", \"web\""
